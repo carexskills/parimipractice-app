@@ -1,0 +1,128 @@
+name: release
+
+# Build once, promote by digest. On every push to main this workflow produces
+# exactly ONE image tagged sha-<commit>, pushes it to GHCR, and hands the
+# immutable digest to promote.yml in the QA repo, which deploys that same
+# digest preview -> int -> uat -> prod-sim with tests at each stage, halting
+# on failure. The registry is the state: a commit whose sha-<shortsha> tag
+# already exists in GHCR has been released and is skipped.
+#
+# Until the app source lands in this repo (docs/SPEC.md only today), the
+# "build" pins the released course image and re-tags it - the log line
+# "PINNED, not built" marks those runs. When apps/*/Dockerfile exists, the
+# docker build path replaces the pin with no change downstream.
+#
+# Requires repo secret QA_FACTORY_DISPATCH_PAT: a fine-grained PAT with
+# Actions: Read and write on carexskills/parimi-qa-factory, used to dispatch
+# promote.yml there. GITHUB_TOKEN cannot dispatch workflows across repos.
+# The QA repo also runs a polling copy of this workflow every 15 minutes as
+# a backstop, so a missing secret delays a release by at most one poll.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      qa_ref:
+        description: 'QA repo ref whose tests promote alongside (branch/sha/tag)'
+        required: false
+        default: 'main'
+        type: string
+      force:
+        description: 'Release even if this app commit was already released'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GHCR_IMAGE: ghcr.io/carexskills/parimi-qa-factory/parimipractice-app
+  COURSE_IMAGE: 100daysofxproject/parimipractice:1.0.0
+  QA_REPO: carexskills/parimi-qa-factory
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.build.outputs.image }}
+      mode: ${{ steps.build.outputs.mode }}
+      released: ${{ steps.check.outputs.released }}
+    steps:
+      - name: Check out the app source
+        uses: actions/checkout@v4
+
+      - name: Resolve the app source commit
+        id: src
+        run: |
+          set -euo pipefail
+          SHORT=$(git rev-parse --short=7 HEAD)
+          echo "sha=$SHORT" >> "$GITHUB_OUTPUT"
+          echo "App source commit: $SHORT"
+
+      - name: Skip if this commit is already released
+        id: check
+        env:
+          SHORT: ${{ steps.src.outputs.sha }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+          if [ "$FORCE" = "true" ]; then echo "released=no" >> "$GITHUB_OUTPUT"; exit 0; fi
+          TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:${GHCR_IMAGE#ghcr.io/}:pull" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).token))')
+          TAGS=$(curl -s -H "Authorization: Bearer $TOKEN" "https://ghcr.io/v2/${GHCR_IMAGE#ghcr.io/}/tags/list" || true)
+          if echo "$TAGS" | grep -q "sha-$SHORT"; then
+            echo "sha-$SHORT already in GHCR - nothing to do"
+            echo "released=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "released=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build once (or pin the released course image until source lands)
+        id: build
+        if: steps.check.outputs.released == 'no'
+        env:
+          SHORT: ${{ steps.src.outputs.sha }}
+        run: |
+          set -euo pipefail
+          TAG="sha-$SHORT"
+          if [ -f Dockerfile ] || [ -f apps/web/Dockerfile ]; then
+            echo "mode=built" >> "$GITHUB_OUTPUT"
+            CONTEXT=.
+            [ -f Dockerfile ] || CONTEXT=apps/web
+            docker build -t "$GHCR_IMAGE:$TAG" "$CONTEXT"
+          else
+            echo "mode=pinned" >> "$GITHUB_OUTPUT"
+            echo "::warning::App repo has no Dockerfile yet - PINNED, not built: re-tagging $COURSE_IMAGE as $GHCR_IMAGE:$TAG"
+            docker pull "$COURSE_IMAGE"
+            docker tag "$COURSE_IMAGE" "$GHCR_IMAGE:$TAG"
+          fi
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$GHCR_IMAGE:$TAG"
+          DIGEST=$(docker buildx imagetools inspect "$GHCR_IMAGE:$TAG" --format '{{.Manifest.Digest}}')
+          echo "image=$GHCR_IMAGE@$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "Release artifact: $GHCR_IMAGE@$DIGEST"
+
+  promote:
+    needs: build
+    if: needs.build.outputs.released == 'no'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger promotion in the QA repo
+        env:
+          GH_TOKEN: ${{ secrets.QA_FACTORY_DISPATCH_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::QA_FACTORY_DISPATCH_PAT is not set on this repo - cannot dispatch promote.yml in ${QA_REPO}. The QA repo's 15-minute polling release remains the active path."
+            exit 1
+          fi
+          gh workflow run promote.yml -R "${QA_REPO}" \
+            -f image='${{ needs.build.outputs.image }}' \
+            -f qa_ref='${{ inputs.qa_ref || 'main' }}'
+          echo "Promotion triggered for ${{ needs.build.outputs.image }} (mode: ${{ needs.build.outputs.mode }})"
