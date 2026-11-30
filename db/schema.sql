@@ -1,0 +1,22 @@
+-- ParimiPractice schema (applied automatically by the API on first request; kept here for reference and code review)
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, patient_id TEXT, provider_id TEXT, clinic_id TEXT, locked INTEGER DEFAULT 0, created_at TEXT);
+CREATE TABLE IF NOT EXISTS clinics (id TEXT PRIMARY KEY, name TEXT, type TEXT, city TEXT, state TEXT, address TEXT, phone TEXT, hours TEXT, active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS providers (id TEXT PRIMARY KEY, name TEXT, title TEXT, specialty TEXT, clinic_id TEXT, languages TEXT, rating REAL, reviews INTEGER, accepting INTEGER, virtual INTEGER, bio TEXT);
+CREATE TABLE IF NOT EXISTS patients (id TEXT PRIMARY KEY, mrn TEXT, first_name TEXT, last_name TEXT, dob TEXT, sex TEXT, city TEXT, state TEXT, phone TEXT, email TEXT, insurer TEXT, member_id TEXT, pcp_id TEXT, risk TEXT, last_visit TEXT, allergies TEXT, meds TEXT);
+CREATE TABLE IF NOT EXISTS appointments (id TEXT PRIMARY KEY, patient_id TEXT, provider_id TEXT, clinic_id TEXT, start TEXT, type TEXT, reason TEXT, status TEXT, joined_at TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_appt_provider ON appointments (provider_id, start);
+CREATE INDEX IF NOT EXISTS ix_appt_patient ON appointments (patient_id, start);
+CREATE TABLE IF NOT EXISTS schedule_days (provider_id TEXT, date TEXT, PRIMARY KEY (provider_id, date));
+CREATE TABLE IF NOT EXISTS otp_challenges (id TEXT PRIMARY KEY, user_id TEXT, code TEXT, expires_at INTEGER, attempts INTEGER DEFAULT 0, created_at TEXT);
+CREATE TABLE IF NOT EXISTS mailbox (id TEXT PRIMARY KEY, to_email TEXT, subject TEXT, body TEXT, code TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_mail_to ON mailbox (to_email, created_at);
+CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, patient_id TEXT, sender TEXT, sender_role TEXT, body TEXT, visible_at TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS prescriptions (id TEXT PRIMARY KEY, patient_id TEXT, provider_id TEXT, drug TEXT, sig TEXT, quantity INTEGER, refills INTEGER, status TEXT, pharmacy TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS insurance_cards (id TEXT PRIMARY KEY, patient_id TEXT, side TEXT, filename TEXT, size INTEGER, mime TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS bills (id TEXT PRIMARY KEY, patient_id TEXT, description TEXT, amount_cents INTEGER, status TEXT, service_date TEXT, paid_at TEXT, payment_ref TEXT);
+CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, patient_id TEXT, author TEXT, author_role TEXT, kind TEXT, body TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS lab_orders (id TEXT PRIMARY KEY, patient_id TEXT, provider_id TEXT, panel TEXT, priority TEXT, status TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS referrals (id TEXT PRIMARY KEY, patient_id TEXT, provider_id TEXT, hospital_id TEXT, specialty TEXT, reason TEXT, urgency TEXT, status TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, actor TEXT, role TEXT, action TEXT, target TEXT, detail TEXT);
+CREATE TABLE IF NOT EXISTS flags (key TEXT PRIMARY KEY, enabled INTEGER, variant TEXT, rollout INTEGER, description TEXT, updated_at TEXT);

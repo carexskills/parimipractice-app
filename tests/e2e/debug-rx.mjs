@@ -1,0 +1,15 @@
+import { chromium } from 'playwright-core';
+const BASE='https://parimipractice.sites.tab.bot';
+const b = await chromium.launch({ executablePath: process.env.CHROME_PATH }); const page = await (await b.newContext({viewport:{width:1440,height:900}})).newPage();
+page.on('console', m => console.log('console', m.text()));
+await page.goto(`${BASE}/?latency=off#/login`); await page.getByLabel('Email address').fill('doctor@parimipractice.test'); await page.getByLabel('Password',{exact:true}).fill('Doctor@123'); await page.getByTestId('login-submit').click();
+const code=(await page.getByTestId('otp-code').textContent({timeout:20000})).trim(); const boxes=page.getByRole('group',{name:'6-digit code'}).locator('input'); for(let i=0;i<6;i++) await boxes.nth(i).fill(code[i]);
+await page.waitForURL(/provider/); await page.goto(`${BASE}/?latency=off#/provider/chart/PT00001`); await page.getByRole('heading',{name:'Maya Thompson'}).waitFor();
+await page.getByRole('tab',{name:'e-Prescribe'}).click(); const med=page.getByRole('combobox',{name:'Medication'}); await med.waitFor(); console.log('combobox ok');
+await page.waitForTimeout(1500); await med.fill('amox'); await page.waitForTimeout(500);
+console.log('options', await page.getByRole('option').allTextContents());
+await page.getByRole('option',{name:'Amoxicillin 500 mg'}).click({timeout:5000}).then(()=>console.log('option clicked')).catch(e=>console.log('opt fail',e.message.split('\n')[0]));
+console.log('value', await med.inputValue());
+await page.locator('cx-sign-pin').click({timeout:5000}).then(()=>console.log('pin clicked')).catch(e=>console.log('pin fail',e.message.split('\n')[0]));
+await page.keyboard.type('1234'); console.log('pin value', await page.locator('cx-sign-pin').evaluate(e=>e.value));
+await page.screenshot({path:'/tmp/rx.png'}); await b.close();

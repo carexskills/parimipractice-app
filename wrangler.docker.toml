@@ -1,0 +1,15 @@
+# Used only inside the Docker image (local D1 in /data). The hosted training copy does not read this file.
+name = "parimipractice"
+main = "api/src/index.ts"
+compatibility_date = "2026-08-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "dist/site"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "parimipractice"
+database_id = "00000000-0000-0000-0000-000000000000"

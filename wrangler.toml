@@ -1,0 +1,15 @@
+# Self-hosting on your own Cloudflare account (optional). The training copy runs at https://parimipractice.sites.tab.bot
+name = "parimipractice"
+main = "api/src/index.ts"
+compatibility_date = "2026-08-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "dist/site"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "parimipractice"
+database_id = "<create with: npx wrangler d1 create parimipractice>"

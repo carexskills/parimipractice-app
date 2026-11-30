@@ -1,32 +1,32 @@
-# ParimiPractice — local stack (stub; services are filled in as the app is built)
-# One command for learners: docker compose up
+# Section 11: the app pinned to a version, with a health check, and an optional Playwright runner.
+#   docker compose up --build -d parimipractice      # app on http://localhost:8787
+#   docker compose --profile tests run --rm tests     # runs your suite (mount it at /work) against the app
 services:
-  web:
-    build: ./apps/web
-    ports: ["5173:5173"]
+  parimipractice:
+    build: .
+    image: parimipractice:1.0.0          # pin this tag in your capstone (Section 14)
+    ports: ["8787:8787"]
     environment:
-      - API_URL=http://api:4000
-    depends_on: [api]
-
-  api:
-    build: ./apps/api
-    ports: ["4000:4000"]
+      JWT_SECRET: ${JWT_SECRET:-docker-local-training-secret}
+      PARIMIPRACTICE_TOTP_SECRET: ${PARIMIPRACTICE_TOTP_SECRET:-PARIMIPRACTICETOTPDEMO22}
+    volumes: ["pp-data:/data"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+  tests:
+    profiles: ["tests"]
+    image: mcr.microsoft.com/playwright:v1.63.0-noble
+    working_dir: /work
+    volumes: ["${SUITE_DIR:-./}:/work"]
     environment:
-      - DATABASE_URL=postgres://parimipractice:parimipractice@db:5432/parimipractice
-      - CHAOS_DEFAULT=off
-    depends_on: [db]
-
-  payment-sandbox:
-    # second origin for the nested payment -> 3-D Secure iframes
-    build: ./apps/payment-sandbox
-    ports: ["5174:5174"]
-
-  db:
-    image: postgres:16
-    environment:
-      - POSTGRES_USER=parimipractice
-      - POSTGRES_PASSWORD=parimipractice
-      - POSTGRES_DB=parimipractice
-    ports: ["5432:5432"]
-    volumes:
-      - ./db/seed:/docker-entrypoint-initdb.d:ro
+      BASE_URL: http://parimipractice:8787
+      CI: "1"
+    depends_on:
+      parimipractice:
+        condition: service_healthy
+    command: ["bash", "-lc", "npm ci && npx playwright test"]
+volumes:
+  pp-data: {}
