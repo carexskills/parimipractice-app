@@ -275,6 +275,11 @@ route('PATCH', '/api/appointments/:id', async ({ req, env, user, params }) => {
     const allowed = ['booked', 'checked-in', 'in-room', 'done', 'cancelled', 'no-show'];
     need(allowed.includes(b.status), 422, 'bad_status', `status must be one of ${allowed.join(', ')}.`);
     if (u.role === 'frontdesk') need(['booked', 'checked-in', 'cancelled', 'no-show'].includes(b.status), 403, 'forbidden', 'Front desk can check in or cancel only.');
+    // BR-BOOK-03 cancellation cutoff: a patient can cancel up to the visit start
+    // time; at or after the start time, cancellation is refused.
+    if (u.role === 'patient' && b.status === 'cancelled') {
+      need(Date.parse(a.start + 'Z') > Date.now(), 409, 'cancel_cutoff', 'This visit has already started and can no longer be cancelled.');
+    }
     await run(env, 'UPDATE appointments SET status = ? WHERE id = ?', b.status, a.id);
     await audit(env, u.name, u.role, `appointment.${b.status}`, a.id);
   }
