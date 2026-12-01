@@ -264,16 +264,17 @@ route('POST', '/api/appointments', async ({ req, env, user }) => {
   need(prov.accepting, 409, 'not_accepting', `${prov.name} is not accepting new patients.`);
   // The slot must be one the booking calendar shows as available: a weekday
   // half-hour on the provider grid, not pattern-closed, not already booked.
+  // A booked slot keeps its specific slot_taken refusal below (BR-BOOK-02);
+  // this guard covers off-grid times and pattern-closed slots.
   const date = String(b.start).split('T')[0];
-  const bookedStarts = new Set((await all<{ start: string }>(env, "SELECT start FROM appointments WHERE provider_id = ? AND start LIKE ? AND status != 'cancelled'", b.providerId, date + '%')).map((r) => r.start));
   const rh = strHash(b.providerId + date); const dow = new Date(date + 'T12:00:00Z').getUTCDay();
-  let openSlot = false;
+  let onGrid = false, patternClosed = false;
   if (dow !== 0 && dow !== 6) for (let i = 0; i < 18; i++) {
     const h = 8 + Math.floor(i / 2), m = i % 2 ? '30' : '00'; const start = `${date}T${String(h).padStart(2, '0')}:${m}:00`;
-    if (start === b.start) { openSlot = !bookedStarts.has(start) && ((rh >> i) & 3) !== 0; break; }
+    if (start === b.start) { onGrid = true; patternClosed = ((rh >> i) & 3) === 0; break; }
   }
-  need(openSlot, 409, 'slot_unavailable', 'That slot is not open for booking. Pick another time.');
   need(!(await one(env, "SELECT id FROM appointments WHERE provider_id = ? AND start = ? AND status != 'cancelled'", b.providerId, b.start)), 409, 'slot_taken', 'Someone just booked that slot. Pick another time.');
+  need(onGrid && !patternClosed, 409, 'slot_unavailable', 'That slot is not open for booking. Pick another time.');
   const id = newId('AP');
   await run(env, 'INSERT INTO appointments (id, patient_id, provider_id, clinic_id, start, type, reason, status, created_at, copay_cents) VALUES (?,?,?,?,?,?,?,?,?,?)', id, patientId, b.providerId, prov.clinic_id, b.start, b.type === 'Virtual' ? 'Virtual' : 'In person', b.reason ?? 'General visit', 'booked', nowIso(), (await visitCopay(req, env, u.sub)).copayCents);
   await audit(env, u.name, u.role, 'appointment.book', id, `${prov.name} @ ${b.start}`);

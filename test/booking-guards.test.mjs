@@ -66,6 +66,7 @@ test('booking guards refuse past and closed slots', async () => {
   assert.equal(openBooking.data.status, 'booked');
   const rebooked = await request('POST', '/appointments', 'U-PATIENT', { providerId: 'PR001', start: open.start, type: 'Virtual' });
   assert.equal(rebooked.status, 409);
+  assert.equal(rebooked.data.error, 'slot_taken');
 
   // The test-support endpoint still arranges a past booked visit (and stays
   // duplicate-safe) so cancellation-cutoff tests keep their fixture.
