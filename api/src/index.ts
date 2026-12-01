@@ -222,6 +222,22 @@ route('GET', '/api/copay', async ({ req, env, url, user }) => {
   return ok(await visitCopay(req, env, u.sub));
 });
 
+// Test support: arrange a patient visit in a state the public booking API
+// rightly refuses (for example a visit already past its start time, needed to
+// test the cancellation cutoff). Patient-scoped and duplicate-safe; never used
+// by the patient UI.
+route('POST', '/api/dev/appointments', async ({ req, env, user }) => {
+  const u = requireRole(user, 'patient'); const b = await body<any>(req);
+  need(b.providerId && b.start, 422, 'missing_fields', 'providerId and start are required.');
+  const prov = await one<any>(env, 'SELECT * FROM providers WHERE id = ?', b.providerId);
+  need(prov, 404, 'provider_not_found', 'Provider not found.');
+  need(!(await one(env, "SELECT id FROM appointments WHERE provider_id = ? AND start = ? AND status != 'cancelled'", b.providerId, b.start)), 409, 'slot_taken', 'Someone just booked that slot. Pick another time.');
+  const id = newId('AP');
+  await run(env, 'INSERT INTO appointments (id, patient_id, provider_id, clinic_id, start, type, reason, status, created_at, copay_cents) VALUES (?,?,?,?,?,?,?,?,?,?)', id, u.pid, b.providerId, prov.clinic_id, b.start, b.type === 'Virtual' ? 'Virtual' : 'In person', b.reason ?? 'General visit', 'booked', nowIso(), (await visitCopay(req, env, u.sub)).copayCents);
+  await audit(env, u.name, u.role, 'appointment.fixture', id, `${prov.name} @ ${b.start}`);
+  return ok(await one(env, 'SELECT * FROM appointments WHERE id = ?', id), 201);
+});
+
 // ---------- appointments ----------
 route('GET', '/api/appointments', async ({ req, env, url, user }) => {
   const u = requireRole(user); const s = url.searchParams;
@@ -241,10 +257,22 @@ route('POST', '/api/appointments', async ({ req, env, user }) => {
   const u = requireRole(user, 'patient', 'frontdesk', 'admin'); const b = await body<any>(req);
   const patientId = u.role === 'patient' ? u.pid : b.patientId;
   need(patientId && b.providerId && b.start, 422, 'missing_fields', 'providerId and start are required.');
-  need(Date.parse(b.start + 'Z') > Date.now() - 86400000, 422, 'in_past', 'Pick a time in the future.');
+  // BR-BOOK-01: only a future, currently open slot can be booked.
+  need(Date.parse(b.start + 'Z') > Date.now(), 422, 'in_past', 'Pick a time in the future.');
   const prov = await one<any>(env, 'SELECT * FROM providers WHERE id = ?', b.providerId);
   need(prov, 404, 'provider_not_found', 'Provider not found.');
   need(prov.accepting, 409, 'not_accepting', `${prov.name} is not accepting new patients.`);
+  // The slot must be one the booking calendar shows as available: a weekday
+  // half-hour on the provider grid, not pattern-closed, not already booked.
+  const date = String(b.start).split('T')[0];
+  const bookedStarts = new Set((await all<{ start: string }>(env, "SELECT start FROM appointments WHERE provider_id = ? AND start LIKE ? AND status != 'cancelled'", b.providerId, date + '%')).map((r) => r.start));
+  const rh = strHash(b.providerId + date); const dow = new Date(date + 'T12:00:00Z').getUTCDay();
+  let openSlot = false;
+  if (dow !== 0 && dow !== 6) for (let i = 0; i < 18; i++) {
+    const h = 8 + Math.floor(i / 2), m = i % 2 ? '30' : '00'; const start = `${date}T${String(h).padStart(2, '0')}:${m}:00`;
+    if (start === b.start) { openSlot = !bookedStarts.has(start) && ((rh >> i) & 3) !== 0; break; }
+  }
+  need(openSlot, 409, 'slot_unavailable', 'That slot is not open for booking. Pick another time.');
   need(!(await one(env, "SELECT id FROM appointments WHERE provider_id = ? AND start = ? AND status != 'cancelled'", b.providerId, b.start)), 409, 'slot_taken', 'Someone just booked that slot. Pick another time.');
   const id = newId('AP');
   await run(env, 'INSERT INTO appointments (id, patient_id, provider_id, clinic_id, start, type, reason, status, created_at, copay_cents) VALUES (?,?,?,?,?,?,?,?,?,?)', id, patientId, b.providerId, prov.clinic_id, b.start, b.type === 'Virtual' ? 'Virtual' : 'In person', b.reason ?? 'General visit', 'booked', nowIso(), (await visitCopay(req, env, u.sub)).copayCents);

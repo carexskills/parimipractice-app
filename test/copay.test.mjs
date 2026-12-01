@@ -53,14 +53,18 @@ test('copay, account faults, MFA resend, migration and resets', async () => {
   assert.equal((await request('GET', quote, 'U-SILVER')).data.copayCents, 2500);
   assert.equal((await request('GET', quote, 'U-PATIENT')).data.copayCents, 1500);
   assert.equal((await request('GET', quote, 'U-PATIENT', undefined, 'copay')).data.copayCents, 2500);
-  const day = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
-  const booked = await request('POST', '/appointments', 'U-SILVER', { providerId: 'PR001', start: day + 'T09:15:00', type: 'Virtual' });
+  // The booking API books only open calendar slots (BR-BOOK-01), so pick two.
+  let d = new Date(Date.now() + 7 * 86400000);
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d = new Date(d.getTime() + 86400000);
+  const day = d.toISOString().slice(0, 10);
+  const openSlots = (await request('GET', `/providers/PR001/slots?date=${day}`, 'U-SILVER')).data.slots.filter((slot) => slot.available);
+  const booked = await request('POST', '/appointments', 'U-SILVER', { providerId: 'PR001', start: openSlots[0].start, type: 'Virtual' });
   assert.equal(booked.status, 201);
   assert.equal(booked.data.copay_cents, 2500);
   await request('PUT', '/me/faults', 'U-SILVER', { fault: 'copay', on: false });
   const appointments = (await request('GET', '/appointments', 'U-SILVER')).data.items;
   assert.equal(appointments.find((a) => a.id === booked.data.id).copay_cents, 2500);
-  const normal = await request('POST', '/appointments', 'U-SILVER', { providerId: 'PR001', start: day + 'T09:45:00', type: 'In person' });
+  const normal = await request('POST', '/appointments', 'U-SILVER', { providerId: 'PR001', start: openSlots[1].start, type: 'In person' });
   assert.equal(normal.data.copay_cents, 1500);
   const login = await request('POST', '/auth/login', undefined, { email: 'silver@parimipractice.test', password: 'Silver@123' });
   assert.equal(login.status, 200);

@@ -40,17 +40,23 @@ test('cancellation cutoff at the visit start time', async () => {
   sqlite.exec(SCHEMA);
   await ensureDb(env);
 
-  // A visit that already started cannot be cancelled.
+  // A visit that already started cannot be cancelled (arranged via the
+  // test-support endpoint: the public booking API refuses past starts).
   const past = new Date(Date.now() - 2 * 3600000).toISOString().slice(0, 16) + ':00';
-  const started = await request('POST', '/appointments', 'U-PATIENT', { providerId: 'PR001', start: past, type: 'In person' });
+  const started = await request('POST', '/dev/appointments', 'U-PATIENT', { providerId: 'PR001', start: past, type: 'In person' });
   assert.equal(started.status, 201);
   const refused = await request('PATCH', '/appointments/' + started.data.id, 'U-PATIENT', { status: 'cancelled' });
   assert.equal(refused.status, 409);
   assert.equal(refused.data.error, 'cancel_cutoff');
   assert.equal(sqlite.prepare('SELECT status FROM appointments WHERE id = ?').get(started.data.id).status, 'booked');
 
-  // A future visit can still be cancelled, and the slot opens again.
-  const future = new Date(Date.now() + 26 * 3600000).toISOString().slice(0, 16) + ':00';
+  // A future visit can still be cancelled, and the slot opens again. The
+  // booking API books only open calendar slots (BR-BOOK-01), so pick one.
+  let day = new Date(Date.now() + 2 * 86400000);
+  while (day.getUTCDay() === 0 || day.getUTCDay() === 6) day = new Date(day.getTime() + 86400000);
+  const date = day.toISOString().slice(0, 10);
+  const slots = await request('GET', `/providers/PR001/slots?date=${date}`, 'U-PATIENT');
+  const future = slots.data.slots.find((slot) => slot.available).start;
   const upcoming = await request('POST', '/appointments', 'U-PATIENT', { providerId: 'PR001', start: future, type: 'In person' });
   assert.equal(upcoming.status, 201);
   const cancelled = await request('PATCH', '/appointments/' + upcoming.data.id, 'U-PATIENT', { status: 'cancelled' });
