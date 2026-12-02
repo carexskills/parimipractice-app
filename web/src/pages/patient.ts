@@ -100,7 +100,7 @@ function bookingDrawer(p: any) {
     const btn = $(ids.confirm) as HTMLButtonElement; btn.disabled = true; btn.innerHTML = `<span class="${cx('spinner')}"></span> Booking…`; $(ids.err).textContent = '';
     const type = (d.el.querySelector('input[name=vt]:checked') as HTMLInputElement).value;
     try { const booked = await api('POST', '/appointments', { providerId: p.id, start, type, reason: ($(ids.reason) as HTMLTextAreaElement).value || 'General visit' }); d.close(); toast(`Booked: ${p.name}, ${fmtDateTime(start)}`); const done = R('done');
-      const confirmation = overlay('modal', 'Visit booked', `<p>Copay due at visit: <span data-testid="confirmation-copay">${money(booked.copay_cents)}</span></p><button class="${cx('btn primary')}" id="${done.done}">Done</button>`);
+      const confirmation = overlay('modal', 'Visit booked', `<p><b>${fmtDateTime(start)}</b></p><p>Copay due at visit: <span data-testid="confirmation-copay">${money(booked.copay_cents)}</span></p><button class="${cx('btn primary')}" id="${done.done}">Done</button>`);
       $(done.done).onclick = () => { confirmation.close(); location.hash = '#/patient/appointments'; };
     }
     catch (e: any) { $(ids.err).textContent = e.message; btn.disabled = false; btn.textContent = `${t('common.confirm')} booking`; if (e.code === 'slot_taken') slotPicker($(ids.slots), p.id, date, pick); }
